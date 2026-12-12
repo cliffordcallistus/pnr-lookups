@@ -1239,14 +1239,18 @@ function loadRelease() {
 // END RELEASE LOADER
   const INTERNAL={ports:'http://cmsiboc/services/api/ports',users:'http://cmsiboc/services/api/lookups/getusers'};
   const $=id=>document.getElementById(id),value=id=>$(id).value.trim();
-  const state={parsed:null,pax:null,book:null,raw:'',generation:0,forms:new Map(),email:null,interdictionAvailable:false,lookups:null,ports:{},users:null,userLoading:null};
+  const state={parsed:null,pax:null,book:null,raw:'',generation:0,forms:new Map(),email:null,interdictionAvailable:false,lookups:null,ports:{}};
   const FORM_IDS=['pdSurname','pdGiven','pdGender','pdDob','pdAms','pdNationality','pdPassport','pdInterdiction','tdOfficer','tdFlightNumber','tdPoiSource','tdPnrNumber','tdOriginPort','tdTransit1','tdTransit2','tdArrivalPort','tdProfile1','tdProfile2','tdArrivalDate','tdArrHour','tdArrMin','tdDepartureDate','tdDepHour','tdDepMin','tdAloInvolved','bdBookingDate','bdBaggageWeight','bdReturnDate','bdTravelAgency'];
   const getField=id=>id==='tdAloInvolved' ? document.querySelector('input[name="tdAloInvolved"]:checked')?.value || '' : $(id).value;
   const setField=(id,v)=>{if(id==='tdAloInvolved')document.querySelectorAll('input[name="tdAloInvolved"]').forEach(el=>el.checked=el.value===v);else $(id).value=v??'';};
   const DEFAULT_DECISION='Interdiction in Progress';
   const EDITABLE_FORM_IDS=[...FORM_IDS,'tdDecision'];
   const snapshot=()=>Object.fromEntries(EDITABLE_FORM_IDS.map(id=>[id,getField(id)]));
-  const apply=fields=>{for(const id of EDITABLE_FORM_IDS)setField(id,fields[id]||'');indicators();};
+  function apply(fields) {
+    clearOfficerLookup();
+    for (const id of EDITABLE_FORM_IDS) setField(id, fields[id] || '');
+    indicators();
+  }
   function notice(id,text,bad=false){const el=$(id);el.textContent=text;el.className='status '+(bad?'bad':'ok');el.style.display=text?'block':'none';}
   function options(id,items){const el=$(id),old=el.value;el.replaceChildren(new Option('',''));for(const item of items)el.add(new Option(item.text??item,item.value??item));el.value=old;}
   function indicators(){
@@ -1762,10 +1766,44 @@ function loadRelease() {
     const text=passengerCount>1?'Interdiction Request for '+passengerCount+' passengers on flight '+value('tdFlightNumber').toUpperCase():state.email[key];
     const ok=await copy(text);notice('emailStatus',ok?'Copied '+({to:'To addresses',cc:'CC addresses',subject:'Subject',body:'e-mail body'}[key]):'Copy failed',!ok);}
   let officerTimer;
-  async function officers(){if(state.users)return state.users;if(state.userLoading)return state.userLoading;
-    state.userLoading=(async()=>{const data=JSON.parse(await fetchText(INTERNAL.users));state.users=[...new Set((Array.isArray(data)?data:data.users||data.data||data.items||[]).map(p=>p.Name||p.DisplayName||p.FullName||p.UserName).filter(Boolean))].sort();return state.users;})().finally(()=>state.userLoading=null);return state.userLoading;
+  let officerSearch = 0;
+
+  function clearOfficerLookup() {
+    clearTimeout(officerTimer);
+    officerSearch++;
+    $('officerList').replaceChildren();
+    $('tdOfficer').removeAttribute('title');
   }
-  $('tdOfficer').addEventListener('input',()=>{clearTimeout(officerTimer);officerTimer=setTimeout(async()=>{try{const names=await officers(),q=value('tdOfficer').toLowerCase();$('officerList').replaceChildren();for(const n of names.filter(n=>n.toLowerCase().includes(q)).slice(0,50))$('officerList').append(new Option(n,n));}catch(e){$('tdOfficer').title='Officer lookup unavailable; type the name manually.';}},200);});
+
+  async function officers(term) {
+    const url = new URL(INTERNAL.users);
+    url.searchParams.set('term', term);
+    const data = JSON.parse(await fetchText(url.href));
+    if (!data || typeof data !== 'object') throw Error('Invalid officer lookup response.');
+
+    const users = data.users ?? data.data ?? data.items ?? data;
+    if (!users || typeof users !== 'object') throw Error('Invalid officer lookup response.');
+    const names = Object.values(users).map(user => typeof user === 'string' ? user :
+      user?.Name ?? user?.DisplayName ?? user?.FullName ?? user?.UserName);
+    return [...new Set(names.filter(name => typeof name === 'string').map(name => name.trim()).filter(Boolean))].sort();
+  }
+
+  $('tdOfficer').addEventListener('input', () => {
+    clearOfficerLookup();
+    const term = value('tdOfficer');
+    if (!term) return;
+    const search = officerSearch;
+    const isCurrentSearch = () => search === officerSearch && value('tdOfficer') === term;
+    officerTimer = setTimeout(async () => {
+      try {
+        const names = await officers(term);
+        if (!isCurrentSearch()) return;
+        $('officerList').replaceChildren(...names.slice(0, 50).map(name => new Option(name, name)));
+      } catch {
+        if (isCurrentSearch()) $('tdOfficer').title = 'Officer lookup unavailable; type the name manually.';
+      }
+    }, 200);
+  });
   $('raw').addEventListener('keydown',event=>{
     if(event.key!=='Enter'||event.shiftKey||event.isComposing)return;
     event.preventDefault();
