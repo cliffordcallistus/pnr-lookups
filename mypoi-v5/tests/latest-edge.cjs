@@ -111,7 +111,7 @@ await ev("document.getElementById('raw').value="+JSON.stringify(sample));
 await ev("document.getElementById('analyse').click()");
 try{await until(()=>ev("document.getElementById('pdSurname').value==='TESTER'"));}catch(e){throw Error(await ev("document.getElementById('parseNotice').textContent"));}
 await ev("document.getElementById('tdOfficer').value='Sam';document.getElementById('tdOfficer').dispatchEvent(new Event('input'))");
-await until(()=>ev("document.getElementById('officerList').options.length===1"));
+await until(()=>ev("document.getElementById('officerList').childElementCount===1"));
 await ev("document.getElementById('pdAms').value='123';document.getElementById('pdAms').dispatchEvent(new Event('input'));document.getElementById('poi').click()");
 await until(()=>ev('window.copied.length===1'));
 await ev("document.getElementById('interdiction').click()");

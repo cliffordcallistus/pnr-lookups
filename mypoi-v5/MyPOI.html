@@ -142,6 +142,16 @@ display: none;
 .row4 { display:grid; grid-template-columns: 1fr 1.2fr 0.8fr 0.9fr; gap:0.6rem; }
 .row4b { display:grid; grid-template-columns: 0.9fr 1.2fr 1fr 1.2fr; gap:0.6rem; }
 .field { display:flex; flex-direction:column; gap:0.25rem; }
+.officer-lookup { position:relative; }
+#officerList {
+  position:absolute; z-index:6; inset-inline:0; top:100%; box-sizing:border-box;
+  margin-top:2px; max-height:12rem; overflow:auto; overscroll-behavior:contain;
+  background:#fff; color:#111; border:1px solid #aab7c4; border-radius:4px;
+  box-shadow:0 4px 10px rgb(0 0 0 / 15%);
+}
+#officerList [role="option"] { padding:0.45rem 0.55rem; cursor:pointer; overflow-wrap:anywhere; }
+#officerList [role="option"]:hover, #officerList [aria-selected="true"] { background:#d7ecff; }
+#officerLookupStatus { font-size:0.85rem; color:#4b5058; }
 .label { font-weight: 600; color:#333; }
 input[type="text"], select {
 width:100%; box-sizing:border-box;
@@ -520,8 +530,11 @@ input[type="checkbox"] { accent-color:var(--milo-focus); }
   <div class="row4">
     <div class="field">
       <div class="label">Interdiction Officer</div>
-      <input id="tdOfficer" type="text" list="officerList" autocomplete="off" />
-      <datalist id="officerList"></datalist>
+      <div class="officer-lookup">
+        <input id="tdOfficer" type="text" autocomplete="off" role="combobox" aria-autocomplete="list" aria-controls="officerList" aria-expanded="false" />
+        <div id="officerList" role="listbox" aria-label="Officer suggestions" hidden></div>
+      </div>
+      <span id="officerLookupStatus" role="status" hidden></span>
     </div>
     <div class="field">
       <div class="label">Flight Number</div>
@@ -1765,14 +1778,31 @@ function loadRelease() {
     const passengerCount=key==='subject'?1+additionalEmailPassengers().length:1;
     const text=passengerCount>1?'Interdiction Request for '+passengerCount+' passengers on flight '+value('tdFlightNumber').toUpperCase():state.email[key];
     const ok=await copy(text);notice('emailStatus',ok?'Copied '+({to:'To addresses',cc:'CC addresses',subject:'Subject',body:'e-mail body'}[key]):'Copy failed',!ok);}
+  const officerField = $('tdOfficer');
+  const officerList = $('officerList');
+  const officerStatus = $('officerLookupStatus');
   let officerTimer;
   let officerSearch = 0;
+
+  function setOfficerStatus(message) {
+    officerStatus.textContent = message;
+    officerStatus.hidden = !message;
+  }
 
   function clearOfficerLookup() {
     clearTimeout(officerTimer);
     officerSearch++;
-    $('officerList').replaceChildren();
-    $('tdOfficer').removeAttribute('title');
+    officerList.hidden = true;
+    officerField.setAttribute('aria-expanded', 'false');
+    officerField.removeAttribute('aria-activedescendant');
+    officerList.replaceChildren();
+    setOfficerStatus('');
+  }
+
+  function pickOfficer(option) {
+    officerField.value = option.textContent;
+    clearOfficerLookup();
+    officerField.dispatchEvent(new Event('change', {bubbles:true}));
   }
 
   async function officers(term) {
@@ -1788,7 +1818,7 @@ function loadRelease() {
     return [...new Set(names.filter(name => typeof name === 'string').map(name => name.trim()).filter(Boolean))].sort();
   }
 
-  $('tdOfficer').addEventListener('input', () => {
+  officerField.addEventListener('input', () => {
     clearOfficerLookup();
     const term = value('tdOfficer');
     if (!term) return;
@@ -1798,11 +1828,56 @@ function loadRelease() {
       try {
         const names = await officers(term);
         if (!isCurrentSearch()) return;
-        $('officerList').replaceChildren(...names.slice(0, 50).map(name => new Option(name, name)));
+        const options = names.slice(0, 50).map((name, index) => {
+          const option = document.createElement('div');
+          option.id = 'officerOption' + index;
+          option.setAttribute('role', 'option');
+          option.setAttribute('aria-selected', 'false');
+          option.textContent = name;
+          return option;
+        });
+        officerList.replaceChildren(...options);
+        officerList.hidden = !options.length;
+        officerField.setAttribute('aria-expanded', String(!officerList.hidden));
+        if (officerList.hidden) setOfficerStatus('No matching officers.');
       } catch {
-        if (isCurrentSearch()) $('tdOfficer').title = 'Officer lookup unavailable; type the name manually.';
+        if (isCurrentSearch()) setOfficerStatus('Officer lookup unavailable. Type the name manually.');
       }
     }, 200);
+  });
+
+  officerField.addEventListener('blur', clearOfficerLookup);
+  // Keep focus on the combobox until an option click sets its value.
+  officerList.addEventListener('mousedown', event => event.preventDefault());
+  officerList.addEventListener('click', event => {
+    const option = event.target.closest('[role="option"]');
+    if (option) pickOfficer(option);
+  });
+  officerField.addEventListener('keydown', event => {
+    if (event.isComposing) return;
+    if (event.key === 'Escape') {
+      if (!officerList.hidden) event.preventDefault();
+      clearOfficerLookup();
+      return;
+    }
+    if (officerList.hidden) return;
+
+    const active = officerList.querySelector('[aria-selected="true"]');
+    if (event.key === 'Enter' && active) {
+      event.preventDefault();
+      pickOfficer(active);
+      return;
+    }
+    if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
+
+    event.preventDefault();
+    const next = event.key === 'ArrowDown'
+      ? active?.nextElementSibling ?? officerList.firstElementChild
+      : active?.previousElementSibling ?? officerList.lastElementChild;
+    active?.setAttribute('aria-selected', 'false');
+    next.setAttribute('aria-selected', 'true');
+    officerField.setAttribute('aria-activedescendant', next.id);
+    next.scrollIntoView({block:'nearest'});
   });
   $('raw').addEventListener('keydown',event=>{
     if(event.key!=='Enter'||event.shiftKey||event.isComposing)return;
