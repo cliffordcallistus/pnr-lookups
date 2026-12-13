@@ -24,7 +24,7 @@
     return s.c.slice(1).filter(c => c[0]).map(c => {
       const primaryName=clean(c[0]);
       const given=[stripTitle(primaryName, true), clean(c[4]), clean(c[5])].filter(Boolean).join(' ');
-      return {surname:s.c[0]?.[0] || '', given, titleOnly:Boolean(primaryName && !given && !stripTitle(primaryName)),
+      return {surname:s.c[0]?.[0] || '', given, originalGiven:primaryName, titleOnly:Boolean(primaryName && !given && !stripTitle(primaryName)),
         ref:c[2] || '', type:c[1] || '', docs:[], warnings:[], index:s.index};
     });
   }

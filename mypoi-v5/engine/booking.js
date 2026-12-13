@@ -1,3 +1,24 @@
+  function corroboratedNames(book) {
+    const corrected = new Map();
+    const [p] = book.passengers;
+    if (book.passengers.length !== 1 || !p.ref || !p.given || !p.surname ||
+        p.type === 'IN' || book.docs.length !== 3) return corrected;
+    const partial = book.docs.find(d => !d.docNo && !d.docType && !d.refs.length &&
+      d.ownerRef === p.ref && d.surname === p.surname.replace(/ /g, '') &&
+      d.given === p.given && d.dob && ['M','F'].includes(d.sex));
+    if (!partial) return corrected;
+    const passports = book.docs.filter(d => d.docType === 'P' && d.docNo &&
+      d.issuing && d.nationality && d.expiry && d.given === 'FNU' &&
+      d.surname === p.given + ' ' + p.surname && d.sex === partial.sex && d.dob === partial.dob);
+    const fields = ['issuing','nationality','docNo','expiry'];
+    if (passports.length === 2 && fields.every(k => passports[0][k] === passports[1][k]) &&
+        passports.some(d => !d.refs.length && d.ownerRef === p.ref) &&
+        passports.some(d => d.refs.length === 1 && d.refs[0] === p.ref && !d.ownerRef)) {
+      for (const doc of book.docs) corrected.set(doc, {...doc, surname:p.surname, given:p.given});
+      book.warnings.push('Combined FNU name matched using repeated document details. Verify manually.');
+    }
+    return corrected;
+  }
   const newBooking = id => ({id,passengers:[],docs:[],flights:[],locators:[],bags:[],warnings:[],agency:'',bookingDate:'',seats:[],payments:[],amounts:[]});
   function parse(input, year = new Date().getFullYear()) {
     const segments = tokenize(input), bookings = [], warnings = [];
@@ -115,7 +136,30 @@
     for (const book of bookings) {
       const mononymPassports=new Map();
       // Associate by explicit reference, exact name or the guarded booking-level mononym rule.
-      for(const d of book.docs) {
+      const corrected = corroboratedNames(book);
+      const travellers = book.passengers.slice();
+      for(const original of book.docs) {
+        let d = corrected.get(original) || original;
+        const owner = travellers.find(p => p.ref && p.ref === d.ownerRef);
+        if (owner && owner.type === 'A' && d.refs.length === 1 && d.refs[0] === owner.ref &&
+            d.docType === 'P' && d.docNo && d.surname === owner.surname && owner.given &&
+            ['M','F'].includes(d.sex) && d.given === owner.originalGiven &&
+            ['MR','MRS'].includes(d.given.slice(owner.given.length)) &&
+            !travellers.some(p => p !== owner && sameName(p,d)) &&
+            !book.docs.some(other => other !== original && other.refs.includes(owner.ref) &&
+              !['MI','FI'].includes(other.sex))) {
+          d = {...d, given:owner.given};
+        }
+        if (owner && owner.type === 'A' && d.refs.length === 1 && d.refs[0] === owner.ref &&
+            d.docType === 'P' && d.docNo && d.dob && ['MI','FI'].includes(d.sex) &&
+            d.given && d.surname && owner.surname === d.surname && !sameName(owner,d)) {
+          const infants = travellers.filter(p => p.type === 'IN' && sameName(p,d));
+          if (infants.length === 1 && infants[0].ref && !book.docs.some(other =>
+              other !== original && (other.refs.includes(infants[0].ref) || other.docNo === d.docNo))) {
+            d = {...d, refs:[infants[0].ref]};
+            book.warnings.push('Infant document references an adult. Verify the infant association manually.');
+          }
+        }
         let candidates=d.refs.length ? book.passengers.filter(p=>d.refs.includes(p.ref)) : book.passengers.filter(p=>sameName(p,d));
         if(!candidates.length){
           const owner=bookingMononymOwner(d,book);
