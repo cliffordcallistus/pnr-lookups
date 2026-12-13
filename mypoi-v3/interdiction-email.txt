@@ -3,7 +3,7 @@ Kia Ora,
 ATTENTION: {{al}}
 请注意：{{al}}
 
-New Zealand Immigration Border Operations must speak with the below mentioned passenger prior to boarding {{flightNo}} to{{arrPort}}, New Zealand on {{arrDate}}.
+New Zealand Immigration Border Operations must speak with the below mentioned passenger prior to boarding {{flightNo}} to {{arrPort}}, New Zealand on {{arrDate}}.
 以下乘客在登机前往新西兰之前必须要电话联系新西兰移民局边境安全属工作人员进行沟通，确认是否可以登机。
 
 Flight Number: {{flightNo}}
