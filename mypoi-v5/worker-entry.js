@@ -24,6 +24,17 @@
     UA:'Y B E G H K L M Q S T U V W',
     VA:'Y B W H K L R E O N V P Q T I S',
   };
+  const arrivalAirports = new Map([
+    ['AKL','Auckland'], ['CHC','Christchurch'], ['DUD','Dunedin'], ['HLZ','Hamilton'],
+    ['ROT','Rotorua'], ['WLG','Wellington'], ['ZQN','Queenstown']
+  ]);
+
+  function emailArrivalPort(port) {
+    const raw = String(port ?? '').trim();
+    const city = arrivalAirports.get(raw.split(/\s+/, 1)[0].toUpperCase());
+    return city ? city + ' International Airport' : raw;
+  }
+
   const isNzAirport = (code, air) => air.airports[code]?.country === 'NZ' || air.nzCodes.includes(code);
   // UN M49 ISO crosswalk and a conservative subset for departure outside the named regions.
   const passportCountryCodes = Object.fromEntries([
@@ -318,7 +329,7 @@
           if (parts) values.dob = String(parts.d).padStart(2,'0') + '/' + months[parts.m-1] + '/' + parts.y;
           values.al = record.name || carrier;
           result = {to:record.to.join('; '), cc:record.cc.join('; '),
-            subject:engine.fillTemplate(templates.subject, values), body:engine.fillTemplate(templates.body, values)};
+            subject:engine.fillTemplate(templates.subject, values), body:engine.fillTemplate(templates.body, {...values, arrPort:emailArrivalPort(values.arrPort)})};
         }
       } else throw Error('Unsupported operation');
       postMessage({id, result});
