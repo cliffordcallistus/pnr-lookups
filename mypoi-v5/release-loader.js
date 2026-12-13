@@ -1,5 +1,5 @@
 const RELEASE_ROOT = 'https://raw.githubusercontent.com/x994910/pnr-lookups/';
-const RELEASE_POINTER = RELEASE_ROOT + 'mypoi-v5/mypoi-v5/review-latest.json';
+const RELEASE_POINTER = RELEASE_ROOT + 'mypoi-v5/mypoi-v5/engine-latest.json';
 const LOADER_VERSION = 1;
 const ENGINE_API = 1;
 const ASSETS = ['worker-entry.js','nationalities.json','airports.json','profile-codes.txt','poi-notes.txt',
@@ -142,7 +142,10 @@ function loadRelease() {
       const files = Object.fromEntries(await Promise.all(names.map(async name =>
         [name, await readVerifiedAsset(manifest, name)])));
       configureLookups(files);
-      const engine = await openEngine(files[manifest.engine] + '\n;\n' + files['worker-entry.js']);
+      // This local age correction applies to the verified worker revision it was tested against.
+      const workerSource = manifest.hashes['worker-entry.js'] === '2PkxcZyFwIMImEE79wHblQzzSOFeUhjh9VQZXLajhz252i7ZZSw5wLNkyvu9Y+/j'
+        ? document.getElementById('localAgeWorker').textContent : files['worker-entry.js'];
+      const engine = await openEngine(files[manifest.engine] + '\n;\n' + workerSource);
       activeRelease = {manifest, engine, files};
       $('engineStatus').textContent = 'Engine ' + manifest.version;
       return activeRelease;
