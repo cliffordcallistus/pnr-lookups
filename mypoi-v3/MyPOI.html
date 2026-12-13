@@ -478,10 +478,20 @@ button:disabled { opacity:.55; cursor:wait; }
       const ok=await copy(text);if(stamp!==fingerprint())return;state.poiCopied=ok;$('interdiction').style.display=ok?'inline-block':'none';notice('poiStatus',ok?'Copied POI text':'Copy failed',!ok);
     }catch(e){notice('poiStatus',e.message,true);}finally{$('poi').disabled=false;}
   }
+  const NZ_AIRPORT_CITIES=new Map([
+    ['AKL','Auckland'],['CHC','Christchurch'],['DUD','Dunedin'],['HLZ','Hamilton'],
+    ['ROT','Rotorua'],['WLG','Wellington'],['ZQN','Queenstown']
+  ]);
+  function emailArrivalPort(port){
+    const raw=port.trim();
+    const city=NZ_AIRPORT_CITIES.get(raw.split(/\s+/,1)[0].toUpperCase());
+    return city ? city+' International Airport' : raw;
+  }
   function emailValues(airline){const dob=value('pdDob'),parts=PNR.dateParts(dob,'birth');const months=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];return {
-    al:airline,surname:value('pdSurname').toUpperCase(),given:value('pdGiven'),flightNo:value('tdFlightNumber').toUpperCase(),arrPort:value('tdArrivalPort'),arrDate:value('tdArrivalDate'),gender:value('pdGender'),dob:parts?String(parts.d).padStart(2,'0')+'/'+months[parts.m-1]+'/'+parts.y:dob,nat:value('pdNationality'),passNo:value('pdPassport'),pnr:value('tdPnrNumber')};}
+    al:airline,surname:value('pdSurname').toUpperCase(),given:value('pdGiven'),flightNo:value('tdFlightNumber').toUpperCase(),arrPort:emailArrivalPort(value('tdArrivalPort')),arrDate:value('tdArrivalDate'),gender:value('pdGender'),dob:parts?String(parts.d).padStart(2,'0')+'/'+months[parts.m-1]+'/'+parts.y:dob,nat:value('pdNationality'),passNo:value('pdPassport'),pnr:value('tdPnrNumber')};}
+  const EMAIL_BODY_URL='https://raw.githubusercontent.com/x994910/pnr-lookups/171b927f3f7ca22579e2290d441f4b0cd498a9db/mypoi-v3/interdiction-email.txt';
   async function prepareEmail(){if(!state.poiCopied||!isCurrent())return;const stamp=fingerprint();$('interdiction').disabled=true;invalidateEmail();
-    try{const [contacts,subject,body]=await Promise.all(['inter-cont.txt','email-subject.txt','interdiction-email.txt'].map(f=>fetchText(BASE+f)));
+    try{const [contacts,subject,body]=await Promise.all([fetchText(BASE+'inter-cont.txt'),fetchText(BASE+'email-subject.txt'),fetchText(EMAIL_BODY_URL)]);
       if(stamp!==fingerprint()||!state.poiCopied)throw Error('Details changed; copy POI again.');
       const portCode=value('pdInterdiction').toUpperCase().match(/^([A-Z]{3})\b/)?.[1]||'',carrier=value('tdFlightNumber').toUpperCase().match(/^([A-Z0-9]{2})(?=\d)/)?.[1]||'';
       const record=PNR.contacts(contacts)[portCode+'|'+carrier];if(!record?.to.length)throw Error('No To address found for this port and airline.');
