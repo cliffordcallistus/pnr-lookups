@@ -14,7 +14,9 @@ Use `mypoi-v5/MyPOI.html` for v5. Keep it separate from v4 and the BM edition. T
 
 Maintain the form and officer interactions in `MyPOI.html`. Maintain the loader in `release-loader.js`, generic parsing in `engine/`, and existing v5 analysis and factual checks in `worker-entry.js`. The worker runs without network, page DOM or clipboard access. See `RULES.md` for inherited parser behavior and reference-data provenance.
 
-The operational bookmarklet and any internal work-form copy, mapping or fixture belong in the approved private workspace. The bookmarklet is separately installed and uses the existing clipboard protocol. Use fictional passenger data in repository tests. The existing workplace port and officer services are external to this release and are mocked in Edge.
+## CMS bookmarklet
+
+Copy the entire line from [CMS-bookmarklet.txt](CMS-bookmarklet.txt) into the URL field of a browser bookmark, including the `javascript:` prefix. The bookmarklet uses the existing MyPOI clipboard protocol. Keep internal form copies, fixtures and locally configured variants private. Use fictional passenger data in repository tests. The existing workplace port and officer services are external to this release and are mocked in Edge.
 
 ## AU email distribution
 
