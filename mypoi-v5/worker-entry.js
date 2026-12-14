@@ -24,6 +24,17 @@
     UA:'Y B E G H K L M Q S T U V W',
     VA:'Y B W H K L R E O N V P Q T I S',
   };
+  const arrivalAirports = new Map([
+    ['AKL','Auckland'], ['CHC','Christchurch'], ['DUD','Dunedin'], ['HLZ','Hamilton'],
+    ['ROT','Rotorua'], ['WLG','Wellington'], ['ZQN','Queenstown']
+  ]);
+
+  function emailArrivalPort(port) {
+    const raw = String(port ?? '').trim();
+    const city = arrivalAirports.get(raw.split(/\s+/, 1)[0].toUpperCase());
+    return city ? city + ' International Airport' : raw;
+  }
+
   const isNzAirport = (code, air) => air.airports[code]?.country === 'NZ' || air.nzCodes.includes(code);
   // UN M49 ISO crosswalk and a conservative subset for departure outside the named regions.
   const passportCountryCodes = Object.fromEntries([
@@ -92,6 +103,15 @@
     return country;
   }
 
+  function confirmedInboundPath(book, arrival, {airports,nzCodes}) {
+    if (!arrival) return [];
+    const trip = engine.route(book, airports, nzCodes);
+    if (trip.arrival?.index !== arrival.index ||
+        trip.warnings.includes('Itinerary is disconnected; check origin and transit ports.') ||
+        !trip.path.every(leg => leg.status === 'HK' && Number.isFinite(leg.instant))) return [];
+    return trip.path;
+  }
+
   function confirmedPlaces(flight, sourceByIndex, allowOperating = false) {
     let index = flight.index + 1;
     let next = sourceByIndex.get(index);
@@ -123,13 +143,24 @@
         !passengers.every(pax => (pax.type === 'A' || pax.type === 'C') && pax.ref) ||
         new Set(passengers.map(pax => pax.ref)).size !== passengers.length) return null;
 
-    // The pushed leg must have a confirmed place for every identified adult.
+    // The pushed leg must have a confirmed place for every identified traveller.
     const arrivals = activeFlights(book).filter(flight => flight.status === 'HK' && flight.arrDate &&
       !isNzAirport(flight.dep, air) && isNzAirport(flight.arr, air) &&
       matchesPushedFlight(flight, segments, true));
     if (arrivals.length !== 1) return null;
     const [arrival] = arrivals;
     return confirmedPlaces(arrival, sourceByIndex, true) === passengers.length ? arrival.arrDate : null;
+  }
+
+  function noApparentOnward(book, air, segments, confirmedArrival) {
+    if (!confirmedArrival || segments[0]?.tag !== 'UNB' || segments.at(-1)?.tag !== 'UNZ') return false;
+    const passengerIndex = book.passengers[0]?.index;
+    const message = segments.findLastIndex(segment => segment.index < passengerIndex && segment.tag === 'UNH');
+    if (message < 0 || segments[message].c[1]?.[0] !== 'PNRGOV') return false;
+    const end = segments.slice(message + 1).find(segment => segment.tag === 'UNT' || segment.tag === 'UNH');
+    if (end?.tag !== 'UNT' || end.index < passengerIndex) return false;
+    return !activeFlights(book).some(leg => isNzAirport(leg.dep, air) &&
+      air.airports[leg.arr] && !isNzAirport(leg.arr, air));
   }
 
   function bookedItinerary(book, air, segments, sourceByIndex) {
@@ -147,7 +178,7 @@
     const [arrival] = candidates;
     const arrivalDate = arrival.arrDate;
     const oneConfirmedSeat = confirmedPlaces(arrival, sourceByIndex) === 1;
-    const facts = {arrivalDate, oneConfirmedSeat, departureCountry:departureCountry(book, arrival, air)};
+    const facts = {inbound:arrival, arrivalDate, oneConfirmedSeat, departureCountry:departureCountry(book, arrival, air)};
     const arrived = engine.localInstant(arrivalDate, arrival.arrTime, airports[arrival.arr]?.tz).ms;
     if (!Number.isFinite(arrived)) return facts;
     const departureInstant = flight => engine.localInstant(flight.depDate, flight.depTime, airports[flight.dep]?.tz).ms;
@@ -199,7 +230,19 @@
     };
   }
 
-  function documentFacts(pax, arrival, departureCountry) {
+  function recentlyIssuedPassport(expiryText, today) {
+    const expiry = engine.dateParts(expiryText, 'travel', today.y);
+    if (!expiry) return false;
+    // A ten-year validity period is the requested fallback when PNRGOV only provides expiry.
+    const issueYear = expiry.y - 10;
+    const lastDayOfIssueMonth = new Date(Date.UTC(issueYear, expiry.m, 0)).getUTCDate();
+    const issue = Date.UTC(issueYear, expiry.m - 1, Math.min(expiry.d,lastDayOfIssueMonth));
+    const lastDayOfPriorMonth = new Date(Date.UTC(today.y,today.m - 1,0)).getUTCDate();
+    const cutoff = Date.UTC(today.y,today.m - 2,Math.min(today.d,lastDayOfPriorMonth));
+    return issue > cutoff && issue <= calendarDay(today);
+  }
+
+  function documentFacts(pax, arrival, departureCountry, today) {
     const document = pax.details;
     if (document.docType !== 'P' || !document.docNo ||
         pax.type === 'IN' || ['MI','FI'].includes(document.sex)) return {};
@@ -208,10 +251,11 @@
     const departureNationality = passportCountryCodes[departureCountry];
     const differentNationality = Boolean(departureNationality && agrees('nationality') &&
       knownNationalityCodes.has(document.nationality) && document.nationality !== departureNationality);
+    const recentPassport = Boolean(today && agrees('expiry') && recentlyIssuedPassport(document.expiry, today));
     const birth = arrival && agrees('dob') && engine.dateParts(document.dob, 'birth', arrival.y);
-    if (!birth || calendarDay(birth) > calendarDay(arrival)) return {male,differentNationality};
+    if (!birth || calendarDay(birth) > calendarDay(arrival)) return {male,differentNationality,recentPassport};
     const beforeBirthday = arrival.m < birth.m || (arrival.m === birth.m && arrival.d < birth.d);
-    return {male,differentNationality,ageOnArrival:arrival.y - birth.y - Number(beforeBirthday)};
+    return {male,differentNationality,recentPassport,ageOnArrival:arrival.y - birth.y - Number(beforeBirthday)};
   }
 
   function economyBooking(book, air, sourceByIndex, visitLegs) {
@@ -257,6 +301,46 @@
     return {openTicket,splitBooking};
   }
 
+  function bookingLeadDays(book, commencement) {
+    if (!commencement) return null;
+    const booking = engine.dateParts(book.bookingDate, 'travel', commencement.y);
+    if (!booking) return null;
+    const days = (calendarDay(commencement) - calendarDay(booking)) / 86400000;
+    return days >= 0 ? days : null;
+  }
+
+  function passengerTicketGroup(pax, segments) {
+    const start = segments.findIndex(segment => segment.index === pax.index && segment.tag === 'TIF');
+    if (start < 0) return [];
+    const boundary = segments.findIndex((segment,index) => index > start &&
+      ['TIF','TVL','SRC','UNH','UNT','UNZ','ABI','SAC'].includes(segment.tag));
+    const passengerGroup = segments.slice(start + 1, boundary < 0 ? undefined : boundary);
+    const tickets = passengerGroup.filter(segment => segment.tag === 'TKT');
+    if (tickets.length !== 1 || tickets[0].c.length !== 1 || !/^\d{13}$/.test(tickets[0].c[0]?.[0] ?? '')) return [];
+    return passengerGroup.slice(passengerGroup.indexOf(tickets[0]) + 1);
+  }
+
+  function nameWords(name) {
+    return String(name ?? '').normalize('NFKD').replace(/\p{M}/gu,'').toUpperCase()
+      .replace(/[’']/g,'').match(/\p{L}+/gu)?.filter(word => !['MR','MRS','MS','MISS','MSTR','DR'].includes(word)) ?? [];
+  }
+
+  function hasThirdPartyPayer(passengers, ticketGroup) {
+    const names = passengers.map(pax => ({surname:nameWords(pax.surname), given:nameWords(pax.given)}));
+    if (names.some(name => !name.surname.length || !name.given.length)) return false;
+    const end = ticketGroup.findIndex(segment => !['DAT','MON','PTK','TXD'].includes(segment.tag));
+    if (end < 0) return false;
+    const [payment,sponsor] = ticketGroup.slice(end,end + 2);
+    if (payment?.tag !== 'FOP' || payment.c.length !== 1 ||
+        payment.c[0]?.[0] !== 'CC' || payment.c[0]?.[1] ||
+        sponsor?.tag !== 'IFT' || sponsor.c[0]?.[0] !== '4' || sponsor.c[0]?.[1] !== '43' ||
+        /[\d@]/.test(sponsor.c[1]?.[0] ?? '')) return false;
+    const payer = nameWords(sponsor.c[1]?.[0]);
+    if (payer.length < 2 || payer.some(word => word.length < 2)) return false;
+    return !names.some(({surname,given}) => surname.every(word => payer.includes(word)) &&
+      given.some(word => payer.includes(word) || payer.includes(word[0])));
+  }
+
   function singleTicketForTraveller(book, segments, bookingCount) {
     if (bookingCount !== 1 || book.passengers.length !== 1) return null;
     const tickets = segments.filter(segment => segment.tag === 'TKT');
@@ -298,10 +382,13 @@
         const parsed = engine.parse(raw);
         const segments = engine.tokenize(raw);
         const sourceByIndex = new Map(segments.map(segment => [segment.index, segment]));
+        const auckland = new Intl.DateTimeFormat('en-GB',{timeZone:'Pacific/Auckland',day:'2-digit',month:'2-digit',year:'numeric'});
+        const today = engine.dateParts(auckland.format(new Date(context.now ?? Date.now())));
         result = {warnings:parsed.warnings, bookings:parsed.bookings.map(book => {
-          const {arrivalDate, oneConfirmedSeat, stayDays, atLeastTwoMonths, differentCarrier, visitLegs, departureCountry} =
+          const {inbound, arrivalDate, oneConfirmedSeat, stayDays, atLeastTwoMonths, differentCarrier, visitLegs, departureCountry} =
             bookedItinerary(book, context.air, segments, sourceByIndex);
           const groupArrival = sharedAgeArrival(book, context.air, segments, sourceByIndex);
+          const path = confirmedInboundPath(book, inbound, context.air);
           const markers = explicitItineraryMarkers(book, segments, parsed.bookings.length, context.air);
           const singleTicket = singleTicketForTraveller(book, segments, parsed.bookings.length);
           const solo = Boolean(oneConfirmedSeat && parsed.bookings.length === 1 && !markers.splitBooking &&
@@ -309,6 +396,8 @@
           return {
             id:book.id, locator:book.locators[0]?.locator,
             stayDays, atLeastTwoMonths, differentCarrier, solo,
+            daysBeforeTravel:bookingLeadDays(book, path[0]?.depDate),
+            noApparentOnward:noApparentOnward(book, context.air, segments, arrivalDate ?? groupArrival),
             repeatedCancellations: repeatedCancellations(book),
             outsideDepartureRegions:outsideDepartureRegions.has(departureCountry),
             economy: !markers.openTicket && economyBooking(book, context.air, sourceByIndex, visitLegs),
@@ -317,9 +406,10 @@
             ...markers,
             passengers:book.passengers.map(pax => ({
               id:pax.id, surname:pax.surname, given:engine.pretty(pax.given), ref:pax.ref,
+              thirdPartyPayer:hasThirdPartyPayer(book.passengers, passengerTicketGroup(pax, segments)),
               singlePassport:pax.details.docType === 'P' && Boolean(pax.details.docNo),
               derived:engine.derive(book, pax, {...context, parseWarnings:parsed.warnings}),
-              documentFacts:documentFacts(pax, arrivalDate ?? (pax.type === 'A' ? groupArrival : null), departureCountry),
+              documentFacts:documentFacts(pax, arrivalDate ?? (pax.type === 'A' ? groupArrival : null), departureCountry, today),
             })),
           };
         })};
@@ -337,7 +427,7 @@
           if (parts) values.dob = String(parts.d).padStart(2,'0') + '/' + months[parts.m-1] + '/' + parts.y;
           values.al = record.name || carrier;
           result = {to:record.to.join('; '), cc:record.cc.join('; '),
-            subject:engine.fillTemplate(templates.subject, values), body:engine.fillTemplate(templates.body, values)};
+            subject:engine.fillTemplate(templates.subject, values), body:engine.fillTemplate(templates.body, {...values, arrPort:emailArrivalPort(values.arrPort)})};
         }
       } else throw Error('Unsupported operation');
       postMessage({id, result});
